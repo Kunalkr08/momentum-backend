@@ -34,5 +34,4 @@ build/
 
 # Local configuration and generated output
 .env
-.env.example
 *.log
