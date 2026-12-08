@@ -189,7 +189,8 @@ public class SyncMutationProcessor {
 					yield activityService.upsert(userId, payload.dateKey(), request);
 				}
 				case ACTIVITY_SETTINGS ->
-						activityService.updateSettings(userId, decode(mutation, ActivityDtos.SettingsRequest.class));
+						activityService.updateSettings(userId, mutation.entityId(),
+								decodeWithoutEntityId(mutation, ActivityDtos.SettingsRequest.class));
 				case FINANCE_CATEGORY -> {
 					FinanceDtos.CategoryRequest request = decode(mutation, FinanceDtos.CategoryRequest.class);
 					yield financeService.saveCategory(userId, mutation.baseVersion() == null ? null : mutation.entityId(), request);
@@ -234,11 +235,19 @@ public class SyncMutationProcessor {
 	}
 
 	private <T> T decode(SyncDtos.MutationRequest mutation, Class<T> type) {
+		return decode(mutation, type, true);
+	}
+
+	private <T> T decodeWithoutEntityId(SyncDtos.MutationRequest mutation, Class<T> type) {
+		return decode(mutation, type, false);
+	}
+
+	private <T> T decode(SyncDtos.MutationRequest mutation, Class<T> type, boolean injectEntityId) {
 		if (!mutation.payload().isObject()) {
 			throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_SYNC_PAYLOAD", "Payload must be a JSON object");
 		}
 		ObjectNode node = ((ObjectNode) mutation.payload()).deepCopy();
-		node.put("id", mutation.entityId().toString());
+		if (injectEntityId) node.put("id", mutation.entityId().toString());
 		if (mutation.baseVersion() == null) {
 			node.remove("expectedVersion");
 		} else {
