@@ -29,6 +29,12 @@ public class ActivitySettings extends OwnedRecord {
 		update(dailyStepGoal, preferredDataSource, automaticSyncEnabled);
 	}
 
+	public ActivitySettings(UUID id, UUID userId, int dailyStepGoal, PreferredSource preferredDataSource,
+			boolean automaticSyncEnabled) {
+		super(id, userId);
+		update(dailyStepGoal, preferredDataSource, automaticSyncEnabled);
+	}
+
 	public void update(int dailyStepGoal, PreferredSource preferredDataSource, boolean automaticSyncEnabled) {
 		this.dailyStepGoal = dailyStepGoal;
 		this.preferredDataSource = preferredDataSource;

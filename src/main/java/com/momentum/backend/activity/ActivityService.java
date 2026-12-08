@@ -88,9 +88,15 @@ public class ActivityService {
 
 	@Transactional
 	public ActivityDtos.SettingsResponse updateSettings(UUID userId, ActivityDtos.SettingsRequest request) {
+		return updateSettings(userId, null, request);
+	}
+
+	@Transactional
+	public ActivityDtos.SettingsResponse updateSettings(UUID userId, UUID settingsId,
+			ActivityDtos.SettingsRequest request) {
 		ActivitySettings current = settings.findByUserIdAndDeletedAtIsNull(userId).orElse(null);
 		if (current == null) {
-			current = new ActivitySettings(userId, request.dailyStepGoal(), request.preferredDataSource(),
+			current = new ActivitySettings(settingsId, userId, request.dailyStepGoal(), request.preferredDataSource(),
 					request.automaticSyncEnabled());
 		} else {
 			if (request.expectedVersion() != null && request.expectedVersion() != current.getVersion()) {
