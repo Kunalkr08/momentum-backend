@@ -10,6 +10,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
+import com.momentum.backend.finance.FinanceEnums.TransactionSource;
 import com.momentum.backend.finance.FinanceEnums.TransactionType;
 
 public final class FinanceDtos {
@@ -42,13 +43,35 @@ public final class FinanceDtos {
 			@NotBlank @Size(max = 64) String paymentMethod,
 			boolean isRecurring,
 			@NotNull @Size(max = 4000) String note,
-			Long expectedVersion) {
+			Long expectedVersion,
+			// Optional, so older app versions that only send hand-entered payments keep working.
+			TransactionSource source,
+			@Size(max = 160) String smsDedupeKey,
+			@Size(max = 160) String customTitle,
+			Boolean hiddenFromTotals,
+			@Size(max = 80) String bankName,
+			@Pattern(regexp = "\\d{3,4}") String accountLast4,
+			@Size(max = 160) String counterparty,
+			@Size(max = 64) String referenceNumber,
+			@Size(max = 32) String smsSender) {
+
+		public TransactionRequest(UUID id, long amountMinor, TransactionType type, UUID categoryId, String merchant,
+				long dateTimeEpochMillis, String paymentMethod, boolean isRecurring, String note, Long expectedVersion) {
+			this(id, amountMinor, type, categoryId, merchant, dateTimeEpochMillis, paymentMethod, isRecurring, note,
+					expectedVersion, null, null, null, null, null, null, null, null, null);
+		}
+
+		public TransactionSource sourceOrManual() {
+			return source == null ? TransactionSource.MANUAL : source;
+		}
 	}
 
 	public record TransactionResponse(
 			UUID id, long amountMinor, TransactionType type, UUID categoryId, String merchant,
 			long dateTimeEpochMillis, String paymentMethod, boolean isRecurring, String note,
-			String currencyCode, Instant createdAt, Instant updatedAt, Instant deletedAt, long version) {
+			String currencyCode, Instant createdAt, Instant updatedAt, Instant deletedAt, long version,
+			TransactionSource source, String smsDedupeKey, String customTitle, boolean hiddenFromTotals,
+			String bankName, String accountLast4, String counterparty, String referenceNumber, String smsSender) {
 	}
 
 	public record BudgetRequest(
