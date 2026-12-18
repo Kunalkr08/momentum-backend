@@ -84,10 +84,11 @@ public class AnalyticsService {
 
 		Instant fromInstant = from.atStartOfDay(zone).toInstant();
 		Instant toExclusive = to.plusDays(1).atStartOfDay(zone).toInstant();
+		// Payments the user hid from totals (e.g. transfers between own accounts) are left out.
 		List<FinanceTransaction> income = transactions.search(userId, fromInstant, toExclusive,
-				TransactionType.INCOME, null, "");
+				TransactionType.INCOME, null, "").stream().filter(t -> !t.isHiddenFromTotals()).toList();
 		List<FinanceTransaction> expenses = transactions.search(userId, fromInstant, toExclusive,
-				TransactionType.EXPENSE, null, "");
+				TransactionType.EXPENSE, null, "").stream().filter(t -> !t.isHiddenFromTotals()).toList();
 		BigDecimal incomeTotal = sum(income);
 		BigDecimal expenseTotal = sum(expenses);
 		Map<UUID, BigDecimal> expensesByCategory = new HashMap<>();
