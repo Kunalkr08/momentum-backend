@@ -2,6 +2,8 @@ package com.momentum.backend.finance;
 
 import java.time.Instant;
 import java.util.UUID;
+import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -33,6 +35,8 @@ public final class FinanceDtos {
 			TransactionType transactionType, boolean isCustom, Instant createdAt, Instant updatedAt, long version) {
 	}
 
+	// smsSender came from a test build that read bank SMS; it is accepted and dropped.
+	@JsonIgnoreProperties({"smsSender"})
 	public record TransactionRequest(
 			UUID id,
 			@Positive long amountMinor,
@@ -46,19 +50,20 @@ public final class FinanceDtos {
 			Long expectedVersion,
 			// Optional, so older app versions that only send hand-entered payments keep working.
 			TransactionSource source,
-			@Size(max = 160) String smsDedupeKey,
+			@JsonAlias("smsDedupeKey") @Size(max = 160) String importKey,
 			@Size(max = 160) String customTitle,
 			Boolean hiddenFromTotals,
 			@Size(max = 80) String bankName,
 			@Pattern(regexp = "\\d{3,4}") String accountLast4,
-			@Size(max = 160) String counterparty,
+			@JsonAlias("counterparty") @Size(max = 160) String payee,
+			@Size(max = 128) String vpa,
 			@Size(max = 64) String referenceNumber,
-			@Size(max = 32) String smsSender) {
+			@Size(max = 512) String narration) {
 
 		public TransactionRequest(UUID id, long amountMinor, TransactionType type, UUID categoryId, String merchant,
 				long dateTimeEpochMillis, String paymentMethod, boolean isRecurring, String note, Long expectedVersion) {
 			this(id, amountMinor, type, categoryId, merchant, dateTimeEpochMillis, paymentMethod, isRecurring, note,
-					expectedVersion, null, null, null, null, null, null, null, null, null);
+					expectedVersion, null, null, null, null, null, null, null, null, null, null);
 		}
 
 		public TransactionSource sourceOrManual() {
@@ -70,8 +75,9 @@ public final class FinanceDtos {
 			UUID id, long amountMinor, TransactionType type, UUID categoryId, String merchant,
 			long dateTimeEpochMillis, String paymentMethod, boolean isRecurring, String note,
 			String currencyCode, Instant createdAt, Instant updatedAt, Instant deletedAt, long version,
-			TransactionSource source, String smsDedupeKey, String customTitle, boolean hiddenFromTotals,
-			String bankName, String accountLast4, String counterparty, String referenceNumber, String smsSender) {
+			TransactionSource source, String importKey, String customTitle, boolean hiddenFromTotals,
+			String bankName, String accountLast4, String payee, String vpa, String referenceNumber,
+			String narration) {
 	}
 
 	public record BudgetRequest(

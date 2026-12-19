@@ -31,5 +31,5 @@ public interface FinanceTransactionRepository extends JpaRepository<FinanceTrans
 
 	Optional<FinanceTransaction> findByIdAndUserIdAndDeletedAtIsNull(UUID id, UUID userId);
 
-	Optional<FinanceTransaction> findByUserIdAndSmsDedupeKeyAndDeletedAtIsNull(UUID userId, String smsDedupeKey);
+	Optional<FinanceTransaction> findByUserIdAndImportKeyAndDeletedAtIsNull(UUID userId, String importKey);
 }
