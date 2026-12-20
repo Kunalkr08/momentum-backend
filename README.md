@@ -57,8 +57,23 @@ All data endpoints require `Authorization: Bearer <accessToken>`. User ownership
 | Journal | `/api/v1/journal`, `/api/v1/journal/{yyyy-MM-dd}` |
 | Analytics | `/api/v1/analytics/overview` |
 | Sync | `POST /api/v1/sync` |
+| Home feed (no sign-in) | `GET /api/v1/brief?lat=&lon=`, `GET /api/v1/news?topic=for_you\|tech\|cricket\|football\|f1`, `GET /api/v1/scores/live` |
 
 Use Swagger UI for request/response schemas and query parameter details. Finance amounts cross the API in minor INR units (`amountMinor` / `limitMinor`); persistence uses `BigDecimal`. Activity distance and calorie values are estimates where derived from step counts.
+
+## Home screen feed
+
+The app's Home and News screens get weather, headlines and live scores from this server, so no provider key is ever on the phone. Every provider call is cached in memory and capped per day.
+
+| Route | Provider | Key | Caching |
+| --- | --- | --- | --- |
+| `/api/v1/brief` | [Open-Meteo](https://open-meteo.com) forecast and air-quality APIs | none | 30 min per location rounded to 0.1° (`BRIEF_TTL`) |
+| `/api/v1/news` | [GNews](https://gnews.io) per topic, plus [Hacker News](https://github.com/HackerNews/API) for tech | `GNEWS_API_KEY` | 90 min per topic, fetched only when asked (`NEWS_TTL`); at most 80 GNews requests a day (`GNEWS_DAILY_LIMIT`) |
+| `/api/v1/scores/live` | [CricketData / CricAPI](https://cricketdata.org) `currentMatches` | `CRICAPI_KEY` | 5 min while a followed team is playing (`LIVE_SCORE_TTL`), else a check every 30 min (`IDLE_SCORE_TTL`); at most 90 requests a day (`CRICAPI_DAILY_LIMIT`) |
+
+`FOLLOWED_TEAMS` (default `India`) lists the teams whose live matches are shown, comma separated and spelled as the provider names them (`India` does not include `India Women`). Football live scores answer in the same shape and are always empty for now. News keeps only each story's title, source, link, picture link and time; the app opens the story on the publisher's site.
+
+Without `GNEWS_API_KEY` only the tech topic has stories (from Hacker News); without `CRICAPI_KEY` there are never live scores. When a provider fails, the last good answer is served.
 
 ## Configuration
 
