@@ -31,6 +31,9 @@ class SecurityConfiguration {
 								"/actuator/health", "/actuator/health/**", "/v3/api-docs/**",
 								"/swagger-ui/**", "/swagger-ui.html")
 						.permitAll()
+						// Home screen feed: weather, headlines and live scores hold no user data.
+						.requestMatchers(HttpMethod.GET, "/api/v1/brief", "/api/v1/news", "/api/v1/scores/live")
+						.permitAll()
 						.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
 						.anyRequest().authenticated())
 				.exceptionHandling(exceptionHandling -> exceptionHandling

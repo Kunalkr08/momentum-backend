@@ -45,6 +45,16 @@ app:
       refresh-token-ttl: ${JWT_REFRESH_TTL:30d}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:}
+  feed:
+    gnews-api-key: ${GNEWS_API_KEY:}
+    news-ttl: ${NEWS_TTL:90m}
+    gnews-daily-limit: ${GNEWS_DAILY_LIMIT:80}
+    cricapi-key: ${CRICAPI_KEY:}
+    followed-teams: ${FOLLOWED_TEAMS:India}
+    live-score-ttl: ${LIVE_SCORE_TTL:5m}
+    idle-score-ttl: ${IDLE_SCORE_TTL:30m}
+    cricapi-daily-limit: ${CRICAPI_DAILY_LIMIT:90}
+    brief-ttl: ${BRIEF_TTL:30m}
 
 springdoc:
   swagger-ui:
