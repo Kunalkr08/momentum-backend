@@ -34,6 +34,8 @@ class NewsServiceTest {
 		assertEquals("Example", first.source());
 		assertEquals("https://example.com/a.jpg", first.imageUrl());
 		assertEquals("cricket", first.topic());
+		// The provider's short description becomes the summary; the "content" body is never kept.
+		assertEquals("long text", first.summary());
 		assertTrue(fetcher.requests.get(0).toString().contains("search?q=cricket"));
 	}
 
@@ -52,6 +54,17 @@ class NewsServiceTest {
 			assertFalse(service.news(NewsTopic.CRICKET).articles().isEmpty());
 		}
 		assertEquals(3, fetcher.count("gnews.io"));
+	}
+
+	@Test
+	void longSummariesStopAtASentence() {
+		String text = "First sentence here. " + "word ".repeat(100);
+		String summary = NewsService.summaryOf("<p>" + text + "</p>");
+		assertEquals("First sentence here.", NewsService.summaryOf("First sentence here."));
+		assertEquals("They called time on their IPL career.", NewsService.summaryOf("They called time on their IPL career. | Cricket"));
+		assertTrue(summary.length() <= 401);
+		assertTrue(summary.endsWith("…"));
+		assertEquals(null, NewsService.summaryOf("  "));
 	}
 
 	@Test

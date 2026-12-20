@@ -55,4 +55,12 @@ public class FeedController {
 				.cacheControl(CacheControl.maxAge(1, TimeUnit.MINUTES))
 				.body(scoreService.live());
 	}
+
+	@GetMapping("/scores")
+	@Operation(summary = "Live matches, recent results and upcoming fixtures, followed teams first")
+	public ResponseEntity<FeedDtos.ScoresResponse> scores() {
+		return ResponseEntity.ok()
+				.cacheControl(CacheControl.maxAge(1, TimeUnit.MINUTES))
+				.body(scoreService.scores());
+	}
 }

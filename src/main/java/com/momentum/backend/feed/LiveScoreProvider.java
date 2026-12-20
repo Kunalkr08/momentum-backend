@@ -6,4 +6,9 @@ import java.util.List;
 interface LiveScoreProvider {
 	/** Matches in play now; empty when none is. Never throws: a provider that fails returns what it last knew. */
 	List<FeedDtos.LiveMatch> liveMatches(List<String> followedTeams);
+
+	/** Live matches, recent results and upcoming fixtures, followed teams first. Never throws. */
+	default FeedDtos.ScoreBoard scores(List<String> followedTeams) {
+		return FeedDtos.ScoreBoard.EMPTY;
+	}
 }

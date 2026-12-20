@@ -63,6 +63,10 @@ class FeedApiIntegrationTest {
 		HttpResponse<String> scores = get("/api/v1/scores/live");
 		assertEquals(200, scores.statusCode());
 		assertEquals(0, json.readTree(scores.body()).get("matches").size());
+
+		HttpResponse<String> board = get("/api/v1/scores");
+		assertEquals(200, board.statusCode());
+		assertEquals(0, json.readTree(board.body()).get("recent").size());
 	}
 
 	@Test

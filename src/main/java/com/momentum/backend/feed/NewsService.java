@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -38,6 +39,7 @@ public class NewsService {
 	private static final String GNEWS = "https://gnews.io/api/v4/";
 	private static final String HACKER_NEWS = "https://hacker-news.firebaseio.com/v0/";
 	static final int MAX_ARTICLES = 20;
+	private static final int MAX_SUMMARY = 400;
 	private static final int HACKER_NEWS_STORIES = 8;
 
 	private final JsonFetcher fetcher;
@@ -46,13 +48,22 @@ public class NewsService {
 	private final DailyBudget gnewsBudget;
 	private final TtlCache<NewsTopic, FeedDtos.NewsResponse> cache;
 	private final Map<NewsTopic, Object> locks = new EnumMap<>(NewsTopic.class);
+	/** GNews allows one request a second on the free plan; quicker ones are refused with 429. */
+	private final long gnewsSpacingNanos;
+	private final Object gnewsGate = new Object();
+	private long lastGnewsCallNanos;
 
 	@Autowired
 	public NewsService(JsonFetcher fetcher, FeedProperties properties) {
-		this(fetcher, properties, Clock.systemUTC());
+		this(fetcher, properties, Clock.systemUTC(), Duration.ofMillis(1100));
 	}
 
 	NewsService(JsonFetcher fetcher, FeedProperties properties, Clock clock) {
+		this(fetcher, properties, clock, Duration.ZERO);
+	}
+
+	NewsService(JsonFetcher fetcher, FeedProperties properties, Clock clock, Duration gnewsSpacing) {
+		this.gnewsSpacingNanos = gnewsSpacing.toNanos();
 		this.fetcher = fetcher;
 		this.properties = properties;
 		this.clock = clock;
@@ -130,7 +141,25 @@ public class NewsService {
 		return response;
 	}
 
+	/** Waits until a GNews request is allowed again, so topics loaded together don't trip its rate limit. */
+	private void awaitGnewsTurn() {
+		if (gnewsSpacingNanos <= 0) return;
+		synchronized (gnewsGate) {
+			long wait = lastGnewsCallNanos + gnewsSpacingNanos - System.nanoTime();
+			if (wait > 0) {
+				try {
+					Thread.sleep(Duration.ofNanos(wait));
+				} catch (InterruptedException exception) {
+					Thread.currentThread().interrupt();
+					throw new FeedUnavailableException("interrupted while waiting for GNews");
+				}
+			}
+			lastGnewsCallNanos = System.nanoTime();
+		}
+	}
+
 	private List<FeedDtos.NewsArticle> fromGNews(NewsTopic topic) {
+		awaitGnewsTurn();
 		String key = URLEncoder.encode(properties.gnewsApiKey(), StandardCharsets.UTF_8);
 		String url = switch (topic) {
 			case TECH -> GNEWS + "top-headlines?category=technology&lang=en&max=10&apikey=" + key;
@@ -153,7 +182,8 @@ public class NewsService {
 					link,
 					isWebLink(image) ? image : null,
 					topic.key(),
-					parseInstant(item.path("publishedAt").asString(""))));
+					parseInstant(item.path("publishedAt").asString("")),
+					summaryOf(item.path("description").asString(""))));
 		}
 		return articles;
 	}
@@ -198,7 +228,8 @@ public class NewsService {
 						link,
 						null,
 						NewsTopic.TECH.key(),
-						time > 0 ? Instant.ofEpochSecond(time) : null));
+						time > 0 ? Instant.ofEpochSecond(time) : null,
+						null));
 			}
 		}
 		if (articles.isEmpty()) throw new FeedUnavailableException("Hacker News sent no stories");
@@ -235,6 +266,18 @@ public class NewsService {
 		} catch (NoSuchAlgorithmException exception) {
 			throw new IllegalStateException(exception);
 		}
+	}
+
+	/** The provider's own short description, cut at a sentence end if it runs long; null when there is none. */
+	static String summaryOf(String description) {
+		String text = description.replaceAll("<[^>]*>", " ").replaceAll("\\s+", " ").trim()
+				// Some sites end it with their section name, as in "… their IPL career. | Cricket".
+				.replaceFirst("\\s*\\|\\s*[^|.]{1,30}$", "");
+		if (text.isEmpty()) return null;
+		if (text.length() <= MAX_SUMMARY) return text;
+		String cut = text.substring(0, MAX_SUMMARY);
+		int sentence = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("? "));
+		return sentence > MAX_SUMMARY / 2 ? cut.substring(0, sentence + 1) : cut.substring(0, cut.lastIndexOf(' ')) + "…";
 	}
 
 	private static boolean isWebLink(String value) {

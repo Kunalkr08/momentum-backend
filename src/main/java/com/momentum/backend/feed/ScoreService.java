@@ -30,4 +30,18 @@ public class ScoreService {
 		for (LiveScoreProvider provider : providers) matches.addAll(provider.liveMatches(teams));
 		return new FeedDtos.LiveScoresResponse(matches, Instant.now(clock));
 	}
+
+	public FeedDtos.ScoresResponse scores() {
+		List<String> teams = properties.followedTeamList();
+		List<FeedDtos.ScoreMatch> live = new ArrayList<>();
+		List<FeedDtos.ScoreMatch> recent = new ArrayList<>();
+		List<FeedDtos.ScoreMatch> upcoming = new ArrayList<>();
+		for (LiveScoreProvider provider : providers) {
+			FeedDtos.ScoreBoard board = provider.scores(teams);
+			live.addAll(board.live());
+			recent.addAll(board.recent());
+			upcoming.addAll(board.upcoming());
+		}
+		return new FeedDtos.ScoresResponse(live, recent, upcoming, Instant.now(clock));
+	}
 }
