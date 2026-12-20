@@ -160,7 +160,7 @@ public class NewsService {
 
 	private static String search(String query, String key) {
 		return GNEWS + "search?q=" + URLEncoder.encode(query, StandardCharsets.UTF_8)
-				+ "&lang=en&max=10&sortby=publishedAt&apikey=" + key;
+				+ "&in=title&lang=en&max=10&sortby=publishedAt&apikey=" + key;
 	}
 
 	private List<FeedDtos.NewsArticle> fromHackerNews() {
