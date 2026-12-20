@@ -17,7 +17,8 @@ public interface FinanceTransactionRepository extends JpaRepository<FinanceTrans
 		  and (:type is null or t.type = :type)
 		  and (:categoryId is null or t.categoryId = :categoryId)
 		  and (:search = '' or lower(t.merchant) like lower(concat('%', :search, '%'))
-		       or lower(t.note) like lower(concat('%', :search, '%')))
+		       or lower(t.note) like lower(concat('%', :search, '%'))
+		       or lower(coalesce(t.customTitle, '')) like lower(concat('%', :search, '%')))
 		order by t.occurredAt desc
 		""")
 	List<FinanceTransaction> search(
@@ -29,4 +30,6 @@ public interface FinanceTransactionRepository extends JpaRepository<FinanceTrans
 			@Param("search") String search);
 
 	Optional<FinanceTransaction> findByIdAndUserIdAndDeletedAtIsNull(UUID id, UUID userId);
+
+	Optional<FinanceTransaction> findByUserIdAndImportKeyAndDeletedAtIsNull(UUID userId, String importKey);
 }
