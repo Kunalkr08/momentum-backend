@@ -80,4 +80,46 @@ public final class FeedDtos {
 			List<ScoreMatch> upcoming,
 			Instant fetchedAt) {
 	}
+
+	public record Batter(String name, String dismissal, int runs, int balls, int fours, int sixes, Double strikeRate) {
+	}
+
+	public record Bowler(String name, double overs, int maidens, int runs, int wickets, Double economy, int wides, int noBalls) {
+	}
+
+	/** One innings: "Bengal Inning 1", its score line and the batting and bowling cards. */
+	public record Innings(String title, String score, List<Batter> batting, List<Bowler> bowling) {
+	}
+
+	/** [played] is true when the player batted or bowled; null when the scorecard is not known. */
+	public record Player(String name, String role, Boolean played) {
+	}
+
+	public record Squad(String team, List<Player> players) {
+	}
+
+	/**
+	 * Everything known about one match. The scorecard and squads are costly on the provider's free plan,
+	 * so they may be missing: [scorecardNote] and [squadNote] then say why. [stale] marks data older than
+	 * it should be because today's provider allowance is used up.
+	 */
+	public record MatchDetail(
+			String id,
+			String sport,
+			String title,
+			String name,
+			String status,
+			String state,
+			Instant startsAt,
+			String venue,
+			String toss,
+			String winner,
+			List<TeamScore> teams,
+			List<Innings> innings,
+			String scorecardNote,
+			List<Squad> squads,
+			String squadNote,
+			boolean stale,
+			Instant fetchedAt) {
+	}
 }

@@ -31,6 +31,14 @@ public class ScoreService {
 		return new FeedDtos.LiveScoresResponse(matches, Instant.now(clock));
 	}
 
+	/** One cricket match in detail; empty when the provider does not know the id. */
+	public java.util.Optional<FeedDtos.MatchDetail> match(String id) {
+		for (LiveScoreProvider provider : providers) {
+			if (provider instanceof CricketScoreProvider cricket) return cricket.detail(id, properties.followedTeamList());
+		}
+		return java.util.Optional.empty();
+	}
+
 	public FeedDtos.ScoresResponse scores() {
 		List<String> teams = properties.followedTeamList();
 		List<FeedDtos.ScoreMatch> live = new ArrayList<>();

@@ -7,6 +7,7 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -54,6 +55,16 @@ public class FeedController {
 		return ResponseEntity.ok()
 				.cacheControl(CacheControl.maxAge(1, TimeUnit.MINUTES))
 				.body(scoreService.live());
+	}
+
+	@GetMapping("/scores/match/{id}")
+	@Operation(summary = "One match in detail: scores, toss, venue, scorecard and squads where available")
+	public ResponseEntity<FeedDtos.MatchDetail> match(@PathVariable String id) {
+		FeedDtos.MatchDetail detail = scoreService.match(id).orElseThrow(() -> new ApiException(
+				HttpStatus.NOT_FOUND, "MATCH_NOT_FOUND", "No match with that id"));
+		return ResponseEntity.ok()
+				.cacheControl(CacheControl.maxAge(1, TimeUnit.MINUTES))
+				.body(detail);
 	}
 
 	@GetMapping("/scores")

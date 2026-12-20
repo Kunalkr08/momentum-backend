@@ -12,7 +12,10 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,15 +40,33 @@ class CricketScoreProvider implements LiveScoreProvider {
 	private static final int MAX_LIVE = 3;
 	private static final int MAX_RECENT = 5;
 	private static final int MAX_UPCOMING = 5;
+	/** What a scorecard or squad request costs on CricAPI's free plan, in daily hits. */
+	static final int COSTLY_REQUEST = 10;
+	static final Duration LIVE_DETAIL_TTL = Duration.ofMinutes(20);
+	static final Duration SQUAD_TTL = Duration.ofHours(6);
+	private static final Duration FOREVER = Duration.ofDays(3650);
+	private final Set<String> limitReached = new HashSet<>();
 
 	private final JsonFetcher fetcher;
 	private final FeedProperties properties;
 	private final Clock clock;
 	private final DailyBudget budget;
 	private final TtlCache<String, List<Match>> cache;
+	/** Match details by "info:", "card:" or "squad:" plus the match id; an empty value means "not available". */
+	private final TtlCache<String, Optional<JsonNode>> details;
 
 	/** One parsed match. [state] is "live", "result" or "upcoming". */
-	record Match(String id, String title, String status, String state, Instant startsAt, List<FeedDtos.TeamScore> teams) {
+	record Match(
+			String id,
+			String title,
+			String name,
+			String status,
+			String state,
+			Instant startsAt,
+			String venue,
+			boolean hasScorecard,
+			boolean hasSquad,
+			List<FeedDtos.TeamScore> teams) {
 		boolean involves(List<String> followedTeams) {
 			return teams.stream().anyMatch(team -> follows(team.name(), followedTeams));
 		}
@@ -66,6 +87,7 @@ class CricketScoreProvider implements LiveScoreProvider {
 		this.clock = clock;
 		this.budget = new DailyBudget(clock, properties.cricapiDailyLimit());
 		this.cache = new TtlCache<>(clock, 2);
+		this.details = new TtlCache<>(clock, 300);
 	}
 
 	@Override
@@ -106,6 +128,242 @@ class CricketScoreProvider implements LiveScoreProvider {
 		return new FeedDtos.ScoreBoard(live, recent, upcoming);
 	}
 
+	/**
+	 * One match in detail, or empty if the provider does not know it. The scorecard and squads cost
+	 * {@link #COSTLY_REQUEST} of the daily allowance each on CricAPI's free plan, so they are fetched only
+	 * while what the score lists still need today would be left ({@link #keepForScores()}), and kept: for good once a
+	 * match is over, {@link #LIVE_DETAIL_TTL} while it is live and {@link #SQUAD_TTL} before it starts.
+	 */
+	public synchronized Optional<FeedDtos.MatchDetail> detail(String id, List<String> followedTeams) {
+		if (properties.cricapiKey().isEmpty() || !id.matches("[A-Za-z0-9-]{1,64}")) return Optional.empty();
+		boolean[] stale = {false};
+		Match match = known(id).orElse(null);
+		JsonNode info = null;
+		if (match == null) {
+			info = detailPart("info:" + id, "match_info", id, 1, Duration.ofMinutes(10), stale).orElse(null);
+			if (info == null) return Optional.empty();
+			match = parseOne(info);
+			if (match == null) return Optional.empty();
+		}
+
+		String cardNote = null;
+		JsonNode card = null;
+		if ("upcoming".equals(match.state())) {
+			cardNote = "The scorecard starts when the match does.";
+		} else if (!match.hasScorecard()) {
+			cardNote = "The scorecard isn't available for this match.";
+		} else {
+			Duration ttl = "result".equals(match.state()) ? FOREVER : LIVE_DETAIL_TTL;
+			card = detailPart("card:" + id, "match_scorecard", id, COSTLY_REQUEST, ttl, stale).orElse(null);
+			if (card == null) cardNote = noteFor("card:" + id, "scorecard");
+		}
+
+		String squadNote = null;
+		JsonNode squad = null;
+		if (!match.hasSquad()) {
+			squadNote = "Squads aren't available for this match.";
+		} else {
+			Duration ttl = switch (match.state()) {
+				case "result" -> FOREVER;
+				case "live" -> LIVE_DETAIL_TTL;
+				default -> SQUAD_TTL;
+			};
+			squad = detailPart("squad:" + id, "match_squad", id, COSTLY_REQUEST, ttl, stale).orElse(null);
+			if (squad == null) squadNote = noteFor("squad:" + id, "squads");
+		}
+
+		JsonNode source = card != null ? card : info;
+		List<FeedDtos.Innings> innings = card == null ? List.of() : parseInnings(card.path("scorecard"), card.path("score"));
+		Set<String> played = new HashSet<>();
+		for (FeedDtos.Innings inning : innings) {
+			inning.batting().forEach(batter -> played.add(batter.name().toLowerCase(Locale.ROOT)));
+			inning.bowling().forEach(bowler -> played.add(bowler.name().toLowerCase(Locale.ROOT)));
+		}
+		List<FeedDtos.Squad> squads = squad == null ? List.of() : parseSquads(squad, card == null ? null : played);
+		if (squad != null && squads.isEmpty()) squadNote = "Squads haven't been announced yet.";
+
+		Match header = card != null ? Optional.ofNullable(parseOne(card)).orElse(match) : match;
+		return Optional.of(new FeedDtos.MatchDetail(
+				header.id(),
+				"cricket",
+				header.title(),
+				header.name(),
+				header.status(),
+				header.state(),
+				header.startsAt(),
+				header.venue().isEmpty() ? null : header.venue(),
+				source == null ? null : tossText(source, header.teams()),
+				source == null ? null : blankToNull(source.path("matchWinner").asString("")),
+				header.teams(),
+				innings,
+				innings.isEmpty() && cardNote == null ? "The scorecard isn't available for this match." : cardNote,
+				squads,
+				squadNote,
+				stale[0],
+				Instant.now(clock)));
+	}
+
+	private Optional<Match> known(String id) {
+		for (String key : List.of(CURRENT, FIXTURES)) {
+			for (Match match : cache.any(key).orElse(List.of())) {
+				if (match.id().equals(id)) return Optional.of(match);
+			}
+		}
+		return Optional.empty();
+	}
+
+	/** A cached detail, or a fresh one if the allowance permits, or the last one we had (marked stale). */
+	private Optional<JsonNode> detailPart(String key, String endpoint, String id, int cost, Duration ttl, boolean[] stale) {
+		var fresh = details.fresh(key);
+		if (fresh.isPresent()) return fresh.get();
+		Optional<JsonNode> last = details.any(key).orElse(Optional.empty());
+		if (!budget.tryAcquire(cost, keepForScores())) {
+			log.info("Skipping CricAPI {} for {}: keeping today's allowance for scores", endpoint, id);
+			if (last.isPresent()) stale[0] = true;
+			else limitReached.add(key);
+			return last;
+		}
+		limitReached.remove(key);
+		try {
+			JsonNode body = fetcher.get(URI.create(API + endpoint + "?apikey="
+					+ URLEncoder.encode(properties.cricapiKey(), StandardCharsets.UTF_8)
+					+ "&id=" + URLEncoder.encode(id, StandardCharsets.UTF_8)));
+			// CricAPI reports today's hits on the key: count those used before this server started too.
+			budget.atLeast(body.path("info").path("hitsToday").asInt(0));
+			if (!"success".equalsIgnoreCase(body.path("status").asString(""))) {
+				// "not found" and the like: remember there is nothing, for a while, so we don't pay again.
+				details.put(key, Optional.empty(), Duration.ofHours(6));
+				return Optional.empty();
+			}
+			Optional<JsonNode> data = Optional.of(body.path("data"));
+			details.put(key, data, ttl);
+			return data;
+		} catch (FeedUnavailableException exception) {
+			log.warn("CricAPI {} unavailable: {}", endpoint, exception.getMessage());
+			if (last.isPresent()) stale[0] = true;
+			return last;
+		}
+	}
+
+	/**
+	 * Hits the score lists still need today (the allowance resets at midnight UTC): one "currentMatches"
+	 * per idle period and one "matches" per {@link #FIXTURES_TTL}, plus a few spare for a live match.
+	 */
+	int keepForScores() {
+		Instant now = clock.instant();
+		Instant midnight = now.atZone(ZoneOffset.UTC).toLocalDate().plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
+		double hoursLeft = Duration.between(now, midnight).toMinutes() / 60.0;
+		double perHour = 60.0 / Math.max(1, properties.idleScoreTtl().toMinutes()) + 1.0 / FIXTURES_TTL.toHours();
+		return (int) Math.ceil(hoursLeft * perHour) + 10;
+	}
+
+	private String noteFor(String key, String what) {
+		return limitReached.contains(key)
+				? "Today's free allowance for match details is used up. The " + what + " will load tomorrow."
+				: "The " + what + " isn't available for this match.";
+	}
+
+	static List<FeedDtos.Innings> parseInnings(JsonNode scorecard, JsonNode scores) {
+		List<FeedDtos.Innings> innings = new ArrayList<>();
+		List<String> battedSoFar = new ArrayList<>();
+		for (JsonNode inning : scorecard) {
+			String title = inning.path("inning").asString("");
+			String label = displayTitle(title, battedSoFar);
+			String scoreLine = null;
+			for (JsonNode score : scores) {
+				if (score.path("inning").asString("").equalsIgnoreCase(title)) {
+					scoreLine = score.path("r").asInt(0) + "/" + score.path("w").asInt(0)
+							+ " (" + formatOvers(score.path("o")) + " ov)";
+				}
+			}
+			List<FeedDtos.Batter> batting = new ArrayList<>();
+			for (JsonNode batter : inning.path("batting")) {
+				String name = batter.path("batsman").path("name").asString("").trim();
+				if (name.isEmpty()) continue;
+				batting.add(new FeedDtos.Batter(
+						name,
+						blankToNull(batter.path("dismissal-text").asString("").trim()),
+						batter.path("r").asInt(0),
+						batter.path("b").asInt(0),
+						batter.path("4s").asInt(0),
+						batter.path("6s").asInt(0),
+						batter.has("sr") ? batter.path("sr").asDouble(0) : null));
+			}
+			List<FeedDtos.Bowler> bowling = new ArrayList<>();
+			for (JsonNode bowler : inning.path("bowling")) {
+				String name = bowler.path("bowler").path("name").asString("").trim();
+				if (name.isEmpty()) continue;
+				bowling.add(new FeedDtos.Bowler(
+						name,
+						bowler.path("o").asDouble(0),
+						bowler.path("m").asInt(0),
+						bowler.path("r").asInt(0),
+						bowler.path("w").asInt(0),
+						bowler.has("eco") ? bowler.path("eco").asDouble(0) : null,
+						bowler.path("wd").asInt(0),
+						bowler.path("nb").asInt(0)));
+			}
+			innings.add(new FeedDtos.Innings(label, scoreLine, batting, bowling));
+		}
+		return innings;
+	}
+
+	/** Squads per team; [played] (names in lower case) marks who batted or bowled, when known. */
+	static List<FeedDtos.Squad> parseSquads(JsonNode squads, Set<String> played) {
+		List<FeedDtos.Squad> parsed = new ArrayList<>();
+		for (JsonNode team : squads) {
+			String name = team.path("teamName").asString("").trim();
+			List<FeedDtos.Player> players = new ArrayList<>();
+			for (JsonNode player : team.path("players")) {
+				String playerName = player.path("name").asString("").trim();
+				if (playerName.isEmpty()) continue;
+				players.add(new FeedDtos.Player(
+						playerName,
+						blankToNull(player.path("role").asString("").trim()),
+						played == null ? null : played.contains(playerName.toLowerCase(Locale.ROOT))));
+			}
+			if (!name.isEmpty() && !players.isEmpty()) parsed.add(new FeedDtos.Squad(name, players));
+		}
+		return parsed;
+	}
+
+	/** "Odisha won the toss and chose to bowl", with the team named as in the match. */
+	private static String tossText(JsonNode match, List<FeedDtos.TeamScore> teams) {
+		String winner = match.path("tossWinner").asString("").trim();
+		if (winner.isEmpty()) return null;
+		for (FeedDtos.TeamScore team : teams) {
+			if (team.name().equalsIgnoreCase(winner)) winner = team.name();
+		}
+		String choice = match.path("tossChoice").asString("").trim().toLowerCase(Locale.ROOT);
+		return choice.isEmpty() ? winner + " won the toss" : winner + " won the toss and chose to " + choice;
+	}
+
+	/**
+	 * "Thailand innings" from "Thailand Inning 1", and from CricAPI's "Thailand,Singapore Inning 1" the
+	 * team that has not batted yet ({@link #latestInnings} explains these labels).
+	 */
+	private static String displayTitle(String raw, List<String> battedSoFar) {
+		int cut = raw.toLowerCase(Locale.ROOT).lastIndexOf(" inning");
+		String who = (cut >= 0 ? raw.substring(0, cut) : raw).trim();
+		String number = cut >= 0 ? raw.substring(cut + " inning".length()).trim() : "";
+		String team = who;
+		if (who.contains(",")) {
+			team = java.util.Arrays.stream(who.split(","))
+					.map(String::trim)
+					.filter(name -> battedSoFar.stream().noneMatch(name::equalsIgnoreCase))
+					.findFirst()
+					.orElse(who.split(",")[0].trim());
+		}
+		if (!team.isEmpty()) team = Character.toUpperCase(team.charAt(0)) + team.substring(1);
+		battedSoFar.add(team);
+		boolean second = number.equals("2");
+		return team + (second ? " 2nd innings" : " innings");
+	}
+
+	private static String blankToNull(String value) {
+		return value == null || value.isBlank() ? null : value;
+	}
+
 	private List<Match> current(List<String> followedTeams) {
 		return load(CURRENT, "currentMatches", matches -> matches.stream()
 				.anyMatch(match -> "live".equals(match.state()) && match.involves(followedTeams))
@@ -129,6 +387,8 @@ class CricketScoreProvider implements LiveScoreProvider {
 		try {
 			JsonNode body = fetcher.get(URI.create(API + endpoint + "?offset=0&apikey="
 					+ URLEncoder.encode(properties.cricapiKey(), StandardCharsets.UTF_8)));
+			// CricAPI reports today's hits on the key: count those used before this server started too.
+			budget.atLeast(body.path("info").path("hitsToday").asInt(0));
 			if (!"success".equalsIgnoreCase(body.path("status").asString(""))) {
 				throw new FeedUnavailableException("CricAPI answered " + body.path("status").asString("without a status"));
 			}
@@ -145,32 +405,41 @@ class CricketScoreProvider implements LiveScoreProvider {
 	static List<Match> parse(JsonNode matches) {
 		List<Match> parsed = new ArrayList<>();
 		for (JsonNode match : matches) {
-			List<String> teamNames = new ArrayList<>();
-			for (JsonNode team : match.path("teams")) teamNames.add(team.asString(""));
-			if (teamNames.size() != 2 || teamNames.stream().anyMatch(name -> name.isBlank() || name.equalsIgnoreCase("tbc"))) continue;
-
-			boolean started = match.path("matchStarted").asBoolean(false);
-			boolean ended = match.path("matchEnded").asBoolean(false);
-			String state = ended ? "result" : started ? "live" : "upcoming";
-
-			JsonNode[] latest = latestInnings(match.path("score"), teamNames);
-			List<FeedDtos.TeamScore> teams = new ArrayList<>();
-			for (int index = 0; index < 2; index++) {
-				String name = teamNames.get(index);
-				JsonNode inning = latest[index];
-				String score = inning == null ? null : inning.path("r").asInt(0) + "/" + inning.path("w").asInt(0);
-				String detail = inning == null ? null : formatOvers(inning.path("o")) + " overs";
-				teams.add(new FeedDtos.TeamScore(name, shortNameFor(match.path("teamInfo"), name), score, detail));
-			}
-			parsed.add(new Match(
-					match.path("id").asString(""),
-					titleFor(match),
-					match.path("status").asString(""),
-					state,
-					parseStart(match.path("dateTimeGMT").asString("")),
-					teams));
+			Match one = parseOne(match);
+			if (one != null) parsed.add(one);
 		}
 		return parsed;
+	}
+
+	static Match parseOne(JsonNode match) {
+		List<String> teamNames = new ArrayList<>();
+		for (JsonNode team : match.path("teams")) teamNames.add(team.asString(""));
+		if (teamNames.size() != 2 || teamNames.stream().anyMatch(name -> name.isBlank() || name.equalsIgnoreCase("tbc"))) return null;
+
+		boolean started = match.path("matchStarted").asBoolean(false);
+		boolean ended = match.path("matchEnded").asBoolean(false);
+		String state = ended ? "result" : started ? "live" : "upcoming";
+
+		JsonNode[] latest = latestInnings(match.path("score"), teamNames);
+		List<FeedDtos.TeamScore> teams = new ArrayList<>();
+		for (int index = 0; index < 2; index++) {
+			String name = teamNames.get(index);
+			JsonNode inning = latest[index];
+			String score = inning == null ? null : inning.path("r").asInt(0) + "/" + inning.path("w").asInt(0);
+			String detail = inning == null ? null : formatOvers(inning.path("o")) + " overs";
+			teams.add(new FeedDtos.TeamScore(name, shortNameFor(match.path("teamInfo"), name), score, detail));
+		}
+		return new Match(
+				match.path("id").asString(""),
+				titleFor(match),
+				match.path("name").asString(""),
+				match.path("status").asString(""),
+				state,
+				parseStart(match.path("dateTimeGMT").asString("")),
+				match.path("venue").asString("").trim(),
+				match.path("fantasyEnabled").asBoolean(false) || match.path("bbbEnabled").asBoolean(false),
+				match.path("hasSquad").asBoolean(false),
+				teams);
 	}
 
 	/**
