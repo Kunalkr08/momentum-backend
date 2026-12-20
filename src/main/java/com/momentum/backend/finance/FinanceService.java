@@ -88,9 +88,11 @@ public class FinanceService {
 			throw new ApiException(HttpStatus.BAD_REQUEST, "CATEGORY_TYPE_MISMATCH",
 					"Transaction type must match its category type");
 		}
+		String importKey = validateImportDetails(request);
 		BigDecimal amount = BigDecimal.valueOf(request.amountMinor(), 2);
 		FinanceTransaction transaction;
 		if (transactionId == null) {
+			rejectDuplicateImport(userId, importKey, request.id());
 			transaction = new FinanceTransaction(request.id(), userId, amount, request.type(),
 					request.categoryId(), request.merchant().strip(), Instant.ofEpochMilli(request.dateTimeEpochMillis()),
 					request.paymentMethod().strip(), request.isRecurring(), request.note(), "INR");
@@ -98,10 +100,15 @@ public class FinanceService {
 			transaction = transactions.findByIdAndUserIdAndDeletedAtIsNull(transactionId, userId)
 					.orElseThrow(() -> ApiException.notFound("Transaction"));
 			checkVersion(transaction.getVersion(), request.expectedVersion());
+			rejectDuplicateImport(userId, importKey, transactionId);
 			transaction.update(amount, request.type(), request.categoryId(), request.merchant().strip(),
 					Instant.ofEpochMilli(request.dateTimeEpochMillis()), request.paymentMethod().strip(),
 					request.isRecurring(), request.note(), transaction.getCurrencyCode());
 		}
+		transaction.updateDetails(request.sourceOrManual(), importKey, blankToNull(request.customTitle()),
+				Boolean.TRUE.equals(request.hiddenFromTotals()), blankToNull(request.bankName()),
+				blankToNull(request.accountLast4()), blankToNull(request.payee()), blankToNull(request.vpa()),
+				blankToNull(request.referenceNumber()), blankToNull(request.narration()));
 		FinanceTransaction saved = transactions.saveAndFlush(transaction);
 		FinanceDtos.TransactionResponse response = transactionResponse(saved);
 		syncChanges.record(userId, SyncDtos.EntityType.TRANSACTION, saved.getId(), saved.getVersion(), response);
@@ -161,6 +168,36 @@ public class FinanceService {
 				.orElseThrow(() -> ApiException.notFound("Finance category"));
 	}
 
+	/** Imported payments need their import key; hand-entered ones carry none. Returns the key to store. */
+	private static String validateImportDetails(FinanceDtos.TransactionRequest request) {
+		String key = blankToNull(request.importKey());
+		if (!request.sourceOrManual().isImported()) {
+			return null;
+		}
+		if (key == null) {
+			throw new ApiException(HttpStatus.BAD_REQUEST, "IMPORT_KEY_REQUIRED",
+					"An imported payment needs its importKey");
+		}
+		return key;
+	}
+
+	/** The same statement line imported twice, or on a second phone, must not become a second payment. */
+	private void rejectDuplicateImport(UUID userId, String importKey, UUID ownId) {
+		if (importKey == null) {
+			return;
+		}
+		transactions.findByUserIdAndImportKeyAndDeletedAtIsNull(userId, importKey)
+				.filter(existing -> !existing.getId().equals(ownId))
+				.ifPresent(existing -> {
+					throw ApiException.conflict("DUPLICATE_IMPORTED_TRANSACTION",
+							"This statement line is already stored as transaction " + existing.getId());
+				});
+	}
+
+	private static String blankToNull(String value) {
+		return value == null || value.isBlank() ? null : value.strip();
+	}
+
 	private static void validateRange(long fromMillis, long toMillis) {
 		if (fromMillis >= toMillis) {
 			throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_DATE_RANGE", "fromEpochMillis must be before toEpochMillis");
@@ -197,7 +234,10 @@ public class FinanceService {
 		return new FinanceDtos.TransactionResponse(value.getId(), minor, value.getType(), value.getCategoryId(),
 				value.getMerchant(), value.getOccurredAt().toEpochMilli(), value.getPaymentMethod(),
 				value.isRecurring(), value.getNote(), value.getCurrencyCode(), value.getCreatedAt(),
-				value.getUpdatedAt(), value.getDeletedAt(), value.getVersion());
+				value.getUpdatedAt(), value.getDeletedAt(), value.getVersion(), value.getSource(),
+				value.getImportKey(), value.getCustomTitle(), value.isHiddenFromTotals(), value.getBankName(),
+				value.getAccountLast4(), value.getPayee(), value.getVpa(), value.getReferenceNumber(),
+				value.getNarration());
 	}
 
 	private static FinanceDtos.BudgetResponse budgetResponse(FinanceBudget value) {
